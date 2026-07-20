@@ -1,0 +1,6 @@
+{
+  "name": "AI Interview Copilot",
+  "description": "A real-time AI interview assistant that listens to speech, detects questions, and generates speaking points.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
