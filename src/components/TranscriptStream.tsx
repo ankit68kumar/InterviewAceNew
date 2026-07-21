@@ -16,6 +16,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { TranscriptItem } from '../types';
 import { InterviewSpeechRecognizer } from '../lib/recognition';
+import { OpenAIRealtimeTranscriber } from '../lib/openAIRealtimeTranscriber';
 
 interface TranscriptStreamProps {
   /**
@@ -37,6 +38,7 @@ interface TranscriptStreamProps {
 }
 
 type RecognizerStatus = 'idle' | 'listening' | 'error' | 'reconnecting';
+type TranscriptionEngine = 'openai-realtime' | 'browser-speech' | 'none';
 
 export interface TranscriptStreamRef {
   startListening: () => void;
@@ -45,43 +47,70 @@ export interface TranscriptStreamRef {
   clearHistory: () => void;
 }
 
-const TranscriptStream = React.forwardRef<TranscriptStreamRef, TranscriptStreamProps>(({
-  onTranscriptAdded,
-  onTranscriptStreaming,
-  onHistoryChange,
-  initialHistory = []
-}, ref) => {
+const TranscriptStream = React.forwardRef<
+  TranscriptStreamRef,
+  TranscriptStreamProps
+>(
+  (props, ref) => {
+    const {
+      onTranscriptAdded,
+      onTranscriptStreaming,
+      onHistoryChange,
+      initialHistory = [],
+    } = props;
+
   const [status, setStatus] = useState<RecognizerStatus>('idle');
   const [isSupported, setIsSupported] = useState(false);
   const [history, setHistory] = useState<TranscriptItem[]>(initialHistory);
   const [interimItem, setInterimItem] = useState<TranscriptItem | null>(null);
   const [selectedLang, setSelectedLang] = useState('en-US');
   const [showDiagnostics, setShowDiagnostics] = useState(true);
+  const [activeEngine, setActiveEngine] = useState<TranscriptionEngine>('none');
   
-  const recognizerRef = useRef<InterviewSpeechRecognizer | null>(null);
+  const openAITranscriberRef = useRef<OpenAIRealtimeTranscriber | null>(null);
+  const browserRecognizerRef = useRef<InterviewSpeechRecognizer | null>(null);
   const streamEndRef = useRef<HTMLDivElement>(null);
+  const isStartingRef = useRef(false);
+  const fallbackAttemptedRef = useRef(false);
 
-  // Check SpeechRecognition browser support on mount
+  // Check browser support on mount
   useEffect(() => {
-    const supported = InterviewSpeechRecognizer.isSupported();
-    setIsSupported(supported);
-    if (supported) {
+    // Check if either OpenAI WebRTC or Browser Speech is supported
+    const openAISupported = OpenAIRealtimeTranscriber.isAvailable();
+    const browserSpeechSupported = InterviewSpeechRecognizer.isSupported();
+    const anySupported = openAISupported || browserSpeechSupported;
+    
+    setIsSupported(anySupported);
+    
+    console.log('[TRANSCRIPTION] Support check - OpenAI:', openAISupported, 'Browser Speech:', browserSpeechSupported);
+    
+    // Initialize both engines
+    openAITranscriberRef.current = new OpenAIRealtimeTranscriber();
+    
+    if (browserSpeechSupported) {
       const recognizer = new InterviewSpeechRecognizer();
       recognizer.setLanguage(selectedLang);
-      recognizerRef.current = recognizer;
+      browserRecognizerRef.current = recognizer;
     }
 
     return () => {
-      if (recognizerRef.current) {
-        recognizerRef.current.abort();
+      // Cleanup both engines on unmount
+      if (openAITranscriberRef.current) {
+        openAITranscriberRef.current.abort();
+      }
+      if (browserRecognizerRef.current) {
+        browserRecognizerRef.current.abort();
       }
     };
   }, []);
 
   // Update dynamic language config
   useEffect(() => {
-    if (recognizerRef.current) {
-      recognizerRef.current.setLanguage(selectedLang);
+    if (openAITranscriberRef.current) {
+      openAITranscriberRef.current.setLanguage(selectedLang);
+    }
+    if (browserRecognizerRef.current) {
+      browserRecognizerRef.current.setLanguage(selectedLang);
     }
   }, [selectedLang]);
 
@@ -103,42 +132,106 @@ const TranscriptStream = React.forwardRef<TranscriptStreamRef, TranscriptStreamP
   }, [history]);
 
   // Expose methods to parent via ref
-  const startListening = () => {
-    if (!recognizerRef.current) return;
-    if (status !== 'listening' && status !== 'reconnecting') {
+  const startListening = async () => {
+    // Prevent duplicate start attempts
+    if (isStartingRef.current) {
+      console.log('[TRANSCRIPTION] Start already in progress, ignoring duplicate request');
+      return;
+    }
+    
+    if (status === 'listening' || status === 'reconnecting') {
+      console.log('[TRANSCRIPTION] Already listening, ignoring start request');
+      return;
+    }
+
+    isStartingRef.current = true;
+    fallbackAttemptedRef.current = false;
+
+    try {
       setInterimItem(null);
-      recognizerRef.current.setLanguage(selectedLang);
-      recognizerRef.current.start(
-        (item: TranscriptItem) => {
-          if (item.isFinal) {
-            setInterimItem(null);
-            setHistory((prev) => [...prev, item]);
-            if (onTranscriptAdded) {
-              onTranscriptAdded(item);
-            }
-            if (onTranscriptStreaming) {
-              onTranscriptStreaming(item.text, true);
-            }
-          } else {
-            setInterimItem(item);
-            if (onTranscriptStreaming) {
-              onTranscriptStreaming(item.text, false);
-            }
+
+      // Common transcript callback for both engines
+      const handleTranscript = (item: TranscriptItem) => {
+        if (item.isFinal) {
+          setInterimItem(null);
+          setHistory((prev) => [...prev, item]);
+          if (onTranscriptAdded) {
+            onTranscriptAdded(item);
           }
-        },
-        (newStatus: RecognizerStatus) => {
-          setStatus(newStatus);
+          if (onTranscriptStreaming) {
+            onTranscriptStreaming(item.text, true);
+          }
+        } else {
+          setInterimItem(item);
+          if (onTranscriptStreaming) {
+            onTranscriptStreaming(item.text, false);
+          }
         }
-      );
+      };
+
+      const handleStatus = (newStatus: RecognizerStatus) => {
+        setStatus(newStatus);
+      };
+
+      // Fatal error callback for runtime fallback
+      const handleFatalError = () => {
+        console.log('[TRANSCRIPTION] Fatal error callback triggered');
+        if (fallbackAttemptedRef.current) {
+          console.log('[TRANSCRIPTION] Fallback already attempted, not retrying');
+          return;
+        }
+        
+        fallbackAttemptedRef.current = true;
+        
+        // Start Browser Speech fallback
+        if (browserRecognizerRef.current && activeEngine === 'openai-realtime') {
+          console.log('[TRANSCRIPTION] Starting Browser Speech fallback after OpenAI failure');
+          setActiveEngine('browser-speech');
+          browserRecognizerRef.current.setLanguage(selectedLang);
+          browserRecognizerRef.current.start(handleTranscript, handleStatus);
+        }
+      };
+
+      // Try OpenAI Realtime first
+      let openAISuccess = false;
+      if (openAITranscriberRef.current && OpenAIRealtimeTranscriber.isAvailable()) {
+        try {
+          console.log('[TRANSCRIPTION] Attempting OpenAI Realtime transcription...');
+          await openAITranscriberRef.current.start(handleTranscript, handleStatus, handleFatalError);
+          setActiveEngine('openai-realtime');
+          openAISuccess = true;
+          console.log('[TRANSCRIPTION] OpenAI Realtime active');
+        } catch (error) {
+          console.log('[TRANSCRIPTION] OpenAI initial start failed', error);
+          openAISuccess = false;
+        }
+      } else {
+        console.log('[TRANSCRIPTION] OpenAI Realtime not available');
+      }
+
+      // Fallback to Browser Speech if OpenAI failed or unavailable
+      if (!openAISuccess && browserRecognizerRef.current) {
+        console.log('[TRANSCRIPTION] Using Browser Speech fallback');
+        setActiveEngine('browser-speech');
+        browserRecognizerRef.current.setLanguage(selectedLang);
+        browserRecognizerRef.current.start(handleTranscript, handleStatus);
+      }
+    } finally {
+      isStartingRef.current = false;
     }
   };
 
   const stopListening = () => {
-    if (!recognizerRef.current) return;
-    if (status === 'listening' || status === 'reconnecting') {
-      recognizerRef.current.stop();
-      setStatus('idle');
+    // Stop whichever engine is active
+    if (activeEngine === 'openai-realtime' && openAITranscriberRef.current) {
+      openAITranscriberRef.current.stop();
+    } else if (activeEngine === 'browser-speech' && browserRecognizerRef.current) {
+      browserRecognizerRef.current.stop();
     }
+    
+    setStatus('idle');
+    setActiveEngine('none');
+    fallbackAttemptedRef.current = false;
   };
 
   React.useImperativeHandle(ref, () => ({
@@ -329,9 +422,9 @@ const TranscriptStream = React.forwardRef<TranscriptStreamRef, TranscriptStreamP
                   {interimItem?.rawText ? (
                     <span>{interimItem.rawText}</span>
                   ) : (
-                    <span className="text-slate-600 italic">No raw signal detected...</span>
+                   <span> Speech recognition is not supported in this browserted...</span>
                   )}
-                </p>
+                </p> 
               </div>
             </div>
           </motion.div>
@@ -451,7 +544,13 @@ const TranscriptStream = React.forwardRef<TranscriptStreamRef, TranscriptStreamP
           <History className="h-3 w-3" />
           <span>History: {history.length} segments</span>
         </div>
-        <span>Speech-to-Text Powered by Web Speech API</span>
+        <span>
+          {activeEngine === 'openai-realtime' 
+            ? 'Speech-to-Text Powered by OpenAI Realtime (gpt-4o-mini-transcribe)' 
+            : activeEngine === 'browser-speech'
+            ? 'Speech-to-Text Powered by Web Speech API (Fallback)'
+            : 'Speech-to-Text Ready'}
+        </span>
       </div>
 
     </div>

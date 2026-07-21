@@ -299,6 +299,96 @@ async function startServer() {
     }
   });
 
+  // API Endpoint: OpenAI Realtime Session Token (for transcription)
+  app.post('/api/realtime/session', async (req, res) => {
+    try {
+      const openaiKey = getOpenAIKey(req);
+      
+      if (!openaiKey) {
+        return res.status(401).json({
+          success: false,
+          error: 'OpenAI API key is required for Realtime transcription'
+        });
+      }
+
+      const { model, language } = req.body;
+      const transcriptionModel = model || 'gpt-4o-mini-transcribe';
+      const lang = language || 'en';
+
+      // Technical vocabulary prompt for accurate transcription
+      const technicalVocabularyPrompt = 'Technical vocabulary context (these terms are likely to appear): ' +
+        'Docker, Kubernetes, Terraform, Ansible, Jenkins, Git, GitHub, Linux, AWS, Azure, GCP, CI/CD, DevOps, ' +
+        'Prometheus, Grafana, Helm, Argo CD, ECS, EC2, Lambda, IAM, VPC, networking, microservices, REST, ' +
+        'GraphQL, TypeScript, React, Node.js, Express, MongoDB, PostgreSQL, Redis, Kafka, RabbitMQ';
+
+      // Create ephemeral client secret using the correct OpenAI endpoint
+      const response = await fetch('https://api.openai.com/v1/realtime/client_secrets', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${openaiKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          expires_after: {
+            anchor: 'created_at',
+            seconds: 600
+          },
+          session: {
+            type: 'transcription',
+            audio: {
+              input: {
+                format: {
+                  type: 'audio/pcm',
+                  rate: 24000
+                },
+                noise_reduction: {
+                  type: 'far_field'
+                },
+                transcription: {
+                  model: transcriptionModel,
+                  language: lang,
+                  prompt: technicalVocabularyPrompt
+                },
+                turn_detection: {
+                  type: 'server_vad',
+                  threshold: 0.5,
+                  prefix_padding_ms: 300,
+                  silence_duration_ms: 700
+                }
+              }
+            }
+          }
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('OpenAI Realtime session creation failed:', response.status, errorText);
+        return res.status(response.status).json({
+          success: false,
+          error: `Failed to create Realtime session: ${response.status}`
+        });
+      }
+
+      const sessionData = await response.json();
+      
+      // Return ephemeral credentials to the client
+      return res.json({
+        success: true,
+        sessionId: sessionData.session?.id || null,
+        ephemeralKey: sessionData.value,
+        expiresAt: sessionData.expires_at
+      });
+
+    } catch (error: any) {
+      console.error('Realtime session endpoint error:', error);
+      res.status(500).json({
+        success: false,
+        error: error.message || 'Failed to create Realtime session'
+      });
+    }
+  });
+
   // API Endpoint: Streaming Unified AI Generation Routing (Server-Sent Events)
   app.post('/api/ai/generate-stream', async (req, res) => {
     console.log(`[DEBUG LOG][${new Date().toISOString()}] Stage 8: Backend receives request at /api/ai/generate-stream. Body keys: ${Object.keys(req.body || {})}`);
