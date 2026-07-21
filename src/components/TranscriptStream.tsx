@@ -10,7 +10,6 @@ import {
   Sparkles,
   CheckCircle,
   Clock,
-  Settings,
   Code
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -47,17 +46,16 @@ export interface TranscriptStreamRef {
   clearHistory: () => void;
 }
 
-const TranscriptStream = React.forwardRef<
-  TranscriptStreamRef,
-  TranscriptStreamProps
->(
-  (props, ref) => {
-    const {
-      onTranscriptAdded,
-      onTranscriptStreaming,
-      onHistoryChange,
-      initialHistory = [],
-    } = props;
+const TranscriptStream = React.forwardRef(function TranscriptStream(
+  props: TranscriptStreamProps,
+  ref: React.ForwardedRef<TranscriptStreamRef>,
+) {
+  const {
+    onTranscriptAdded,
+    onTranscriptStreaming,
+    onHistoryChange,
+    initialHistory = [],
+  } = props;
 
   const [status, setStatus] = useState<RecognizerStatus>('idle');
   const [isSupported, setIsSupported] = useState(false);
@@ -66,6 +64,12 @@ const TranscriptStream = React.forwardRef<
   const [selectedLang, setSelectedLang] = useState('en-US');
   const [showDiagnostics, setShowDiagnostics] = useState(true);
   const [activeEngine, setActiveEngine] = useState<TranscriptionEngine>('none');
+  const activeEngineRef = useRef<TranscriptionEngine>('none');
+
+  const updateActiveEngine = (engine: TranscriptionEngine) => {
+    activeEngineRef.current = engine;
+    setActiveEngine(engine);
+  };
   
   const openAITranscriberRef = useRef<OpenAIRealtimeTranscriber | null>(null);
   const browserRecognizerRef = useRef<InterviewSpeechRecognizer | null>(null);
@@ -184,9 +188,9 @@ const TranscriptStream = React.forwardRef<
         fallbackAttemptedRef.current = true;
         
         // Start Browser Speech fallback
-        if (browserRecognizerRef.current && activeEngine === 'openai-realtime') {
+        if (browserRecognizerRef.current && activeEngineRef.current === 'openai-realtime') {
           console.log('[TRANSCRIPTION] Starting Browser Speech fallback after OpenAI failure');
-          setActiveEngine('browser-speech');
+          updateActiveEngine('browser-speech');
           browserRecognizerRef.current.setLanguage(selectedLang);
           browserRecognizerRef.current.start(handleTranscript, handleStatus);
         }
@@ -198,7 +202,7 @@ const TranscriptStream = React.forwardRef<
         try {
           console.log('[TRANSCRIPTION] Attempting OpenAI Realtime transcription...');
           await openAITranscriberRef.current.start(handleTranscript, handleStatus, handleFatalError);
-          setActiveEngine('openai-realtime');
+          updateActiveEngine('openai-realtime');
           openAISuccess = true;
           console.log('[TRANSCRIPTION] OpenAI Realtime active');
         } catch (error) {
@@ -212,7 +216,7 @@ const TranscriptStream = React.forwardRef<
       // Fallback to Browser Speech if OpenAI failed or unavailable
       if (!openAISuccess && browserRecognizerRef.current) {
         console.log('[TRANSCRIPTION] Using Browser Speech fallback');
-        setActiveEngine('browser-speech');
+        updateActiveEngine('browser-speech');
         browserRecognizerRef.current.setLanguage(selectedLang);
         browserRecognizerRef.current.start(handleTranscript, handleStatus);
       }
@@ -223,14 +227,14 @@ const TranscriptStream = React.forwardRef<
 
   const stopListening = () => {
     // Stop whichever engine is active
-    if (activeEngine === 'openai-realtime' && openAITranscriberRef.current) {
+    if (activeEngineRef.current === 'openai-realtime' && openAITranscriberRef.current) {
       openAITranscriberRef.current.stop();
-    } else if (activeEngine === 'browser-speech' && browserRecognizerRef.current) {
+    } else if (activeEngineRef.current === 'browser-speech' && browserRecognizerRef.current) {
       browserRecognizerRef.current.stop();
     }
     
     setStatus('idle');
-    setActiveEngine('none');
+    updateActiveEngine('none');
     fallbackAttemptedRef.current = false;
   };
 
@@ -422,7 +426,9 @@ const TranscriptStream = React.forwardRef<
                   {interimItem?.rawText ? (
                     <span>{interimItem.rawText}</span>
                   ) : (
-                   <span> Speech recognition is not supported in this browserted...</span>
+                    <span className="text-slate-600 italic">
+                      No raw signal detected...
+                    </span>
                   )}
                 </p> 
               </div>

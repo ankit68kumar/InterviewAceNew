@@ -12,17 +12,6 @@ import { matchQuestionInDataset } from '../lib/datasetMatcher';
 import { streamAIResponse, printTrace } from '../lib/answerOrchestrator';
 
 /**
- * Helper to normalize a question for deduplication.
- */
-function normalizeQuestion(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/**
  * Helper to check if the transcript overlaps heavily with any already resolved panel answers.
  * This is used to ignore the interviewer's/candidate's own voice reading the answers.
  */
@@ -265,27 +254,9 @@ export function useInterviewCopilot() {
       return;
     }
 
-    // ISSUE 1 FIX: If reading mode is active but the transcript doesn't overlap with any answer, reset reading mode
+    // Pause question detection while an answer is being read (BUG 1 - using ref to avoid stale closure)
     if (isReadingAnswerRef.current) {
-      if (!isReadingOwnAnswer(text, managerRef.current.getActivePanels())) {
-        console.log('[READING MODE RESET] Transcript does not overlap with displayed answer. Resetting reading mode.');
-        setIsReadingAnswerSynced(false);
-      } else {
-        console.log('[SPEECH BLOCKED] Pause question detection: Reading mode is active.');
-        return;
-      }
-    }
-
-    const cleanText = text.trim();
-
-    // ISSUE 2 FIX: Check for duplicate question BEFORE creating a session
-    const normalizedTranscript = normalizeQuestion(cleanText);
-    const now = Date.now();
-    const lastQuestion = lastAcceptedQuestionRef.current;
-    if (lastQuestion && 
-        lastQuestion.normalized === normalizedTranscript && 
-        (now - lastQuestion.timestamp) < 15000) {
-      console.log('[DUPLICATE BLOCKED IN STREAMING] Same question within 15 seconds. Ignoring.');
+      console.log('[SPEECH BLOCKED] Pause question detection: Reading mode is active.');
       return;
     }
 
@@ -299,6 +270,7 @@ export function useInterviewCopilot() {
     }
 
     const threshold = settings.similarityThreshold !== undefined ? settings.similarityThreshold : 0.92;
+    const cleanText = text.trim();
     const words = cleanText.split(/\s+/).filter(w => w.length > 0);
 
     // 1. Do NOT wait for the final transcript.
@@ -476,14 +448,8 @@ export function useInterviewCopilot() {
         // 7. When the interviewer finishes speaking, instantly display the prepared answer
         managerRef.current.updateAnswer(panelId, session.preparedAnswer || '');
         setPanels(managerRef.current.getActivePanels());
-        // ISSUE 3 FIX: Update reading and deduplication state for dataset match
-        setIsReadingAnswerSynced(true);
+          setIsReadingAnswerSynced(true);
         setActiveAnswerId(panelId);
-        lastAcceptedQuestionRef.current = {
-          normalized: normalizeQuestion(cleanText),
-          timestamp: Date.now(),
-          panelId
-        };
         session.resolvePromise({ panelId, success: true });
         activeSessionRef.current = null;
       }
@@ -611,14 +577,6 @@ CRITICAL DIRECTIVES:
           if (isFinal || session.isFinalTriggered) {
             managerRef.current.updateAnswer(panelId, streamResult.text || '');
             setPanels(managerRef.current.getActivePanels());
-            // ISSUE 3 FIX: Update reading and deduplication state for streamed AI answer
-            setIsReadingAnswerSynced(true);
-            setActiveAnswerId(panelId);
-            lastAcceptedQuestionRef.current = {
-              normalized: normalizeQuestion(cleanText),
-              timestamp: Date.now(),
-              panelId
-            };
             session.resolvePromise({ panelId, success: true });
             activeSessionRef.current = null;
           }
@@ -648,14 +606,6 @@ CRITICAL DIRECTIVES:
         console.log('Interviewer finished speaking! Instantly displaying already prepared background answer.');
         managerRef.current.updateAnswer(panelId, session.preparedAnswer);
         setPanels(managerRef.current.getActivePanels());
-        // ISSUE 3 FIX: Update reading and deduplication state for isFinal + preparedAnswer path
-        setIsReadingAnswerSynced(true);
-        setActiveAnswerId(panelId);
-        lastAcceptedQuestionRef.current = {
-          normalized: normalizeQuestion(cleanText),
-          timestamp: Date.now(),
-          panelId
-        };
         session.resolvePromise({ panelId, success: true });
         activeSessionRef.current = null;
       } else {
@@ -695,7 +645,11 @@ CRITICAL DIRECTIVES:
 
     // BUG 2: Normalize and deduplicate questions (skip for manual questions)
     if (!isManual) {
-      const normalizedQuestion = normalizeQuestion(questionText);
+      const normalizedQuestion = questionText
+        .toLowerCase()
+        .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
 
       const now = Date.now();
       const lastQuestion = lastAcceptedQuestionRef.current;
@@ -714,15 +668,10 @@ CRITICAL DIRECTIVES:
       return { panelId: null, success: false };
     }
 
-    // ISSUE 1 FIX: If reading mode is active but the question doesn't overlap with any answer, reset reading mode
+    // Pause question detection while an answer is being read (BUG 1 - using ref to avoid stale closure)
     if (isReadingAnswerRef.current && !isManual) {
-      if (!isReadingOwnAnswer(questionText, managerRef.current.getActivePanels())) {
-        console.log('[READING MODE RESET] Question does not overlap with displayed answer. Resetting reading mode.');
-        setIsReadingAnswerSynced(false);
-      } else {
-        console.log('[SPEECH BLOCKED] Pause question detection: Reading mode is active.');
-        return { panelId: null, success: false };
-      }
+      console.log('[SPEECH BLOCKED] Pause question detection: Reading mode is active.');
+      return { panelId: null, success: false };
     }
 
     try {
@@ -754,8 +703,13 @@ CRITICAL DIRECTIVES:
 
           // BUG 2: Update deduplication guard
           if (!isManual) {
+            const normalizedQuestion = questionText
+              .toLowerCase()
+              .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "")
+              .replace(/\s+/g, " ")
+              .trim();
             lastAcceptedQuestionRef.current = {
-              normalized: normalizeQuestion(questionText),
+              normalized: normalizedQuestion,
               timestamp: Date.now(),
               panelId: session.panelId
             };
@@ -789,8 +743,13 @@ CRITICAL DIRECTIVES:
 
           // BUG 2: Update deduplication guard
           if (!isManual && result.panelId) {
+            const normalizedQuestion = questionText
+              .toLowerCase()
+              .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "")
+              .replace(/\s+/g, " ")
+              .trim();
             lastAcceptedQuestionRef.current = {
-              normalized: normalizeQuestion(questionText),
+              normalized: normalizedQuestion,
               timestamp: Date.now(),
               panelId: result.panelId
             };
@@ -829,8 +788,13 @@ CRITICAL DIRECTIVES:
 
           // BUG 2: Update deduplication guard
           if (!isManual) {
+            const normalizedQuestion = questionText
+              .toLowerCase()
+              .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "")
+              .replace(/\s+/g, " ")
+              .trim();
             lastAcceptedQuestionRef.current = {
-              normalized: normalizeQuestion(questionText),
+              normalized: normalizedQuestion,
               timestamp: Date.now(),
               panelId: fbResult.panelId
             };
@@ -859,8 +823,13 @@ CRITICAL DIRECTIVES:
 
         // BUG 2: Update deduplication guard
         if (!isManual) {
+          const normalizedQuestion = questionText
+            .toLowerCase()
+            .replace(/[.,\/#!$%\^&\*;:{}=\-_`~()?]/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
           lastAcceptedQuestionRef.current = {
-            normalized: normalizeQuestion(questionText),
+            normalized: normalizedQuestion,
             timestamp: Date.now(),
             panelId: result.panelId
           };
