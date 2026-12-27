@@ -970,11 +970,7 @@ export default function App() {
                 </h2>
                 {isListeningState ? (
                   <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-rose-500/10 border border-rose-500/20 text-rose-400 animate-pulse">
-                    {isReadingAnswer ? 'Answer ready · Listening' : 'Listening'}
-                  </span>
-                ) : isReadingAnswer ? (
-                  <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-violet-500/10 border border-violet-500/20 text-violet-300">
-                    Answer ready
+                    Listening
                   </span>
                 ) : null}
               </div>

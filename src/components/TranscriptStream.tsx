@@ -79,6 +79,7 @@ const TranscriptStream = React.forwardRef(function TranscriptStream(
   const fallbackAttemptedRef = useRef(false);
   const pendingFinalTranscriptRef = useRef<TranscriptItem | null>(null);
   const utteranceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const transcriptSettleDelayMs = 3000;
 
   const flushPendingTranscript = () => {
     if (utteranceTimeoutRef.current) {
@@ -99,7 +100,7 @@ const TranscriptStream = React.forwardRef(function TranscriptStream(
     if (utteranceTimeoutRef.current) {
       clearTimeout(utteranceTimeoutRef.current);
     }
-    utteranceTimeoutRef.current = setTimeout(flushPendingTranscript, 1800);
+    utteranceTimeoutRef.current = setTimeout(flushPendingTranscript, transcriptSettleDelayMs);
   };
 
   // Check browser support on mount

@@ -254,6 +254,12 @@ export function useInterviewCopilot() {
       return;
     }
 
+    const cleanText = text.trim();
+    const classification = classifyTranscript(cleanText, previousQuestions);
+    if (!classification.isQuestion) {
+      return;
+    }
+
     // Only ONE active question should exist at any time (BUG 4)
     const isPipelineActive = managerRef.current.getActivePanels().some(
       p => p.status === 'evaluating' || p.status === 'generating'
@@ -264,7 +270,6 @@ export function useInterviewCopilot() {
     }
 
     const threshold = settings.similarityThreshold !== undefined ? settings.similarityThreshold : 0.92;
-    const cleanText = text.trim();
 
     let session = activeSessionRef.current;
 
@@ -376,7 +381,6 @@ export function useInterviewCopilot() {
     // 4.1. Detect whether the text is likely a question
     managerRef.current.setPanelPipelineState(panelId, 'question_detected'); // Detecting Question
     setPanels(managerRef.current.getActivePanels());
-    const classification = classifyTranscript(cleanText, previousQuestions);
     session.isQuestion = classification.isQuestion;
 
     // 4.2. Calculate semantic similarity against local dataset & continuously update similarity score
@@ -622,6 +626,10 @@ CRITICAL DIRECTIVES:
   ): Promise<{ panelId: PanelId | null; success: boolean }> => {
     console.log(`[DEBUG LOG][${new Date().toISOString()}] Stage 2: Question reaches React state. Text: "${questionText}". isManual: ${isManual}`);
     if (!managerRef.current) {
+      return { panelId: null, success: false };
+    }
+
+    if (!isManual && !classifyTranscript(questionText, previousQuestions).isQuestion) {
       return { panelId: null, success: false };
     }
 
