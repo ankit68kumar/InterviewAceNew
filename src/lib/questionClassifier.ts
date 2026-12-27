@@ -78,7 +78,9 @@ export function classifyTranscript(text: string, previousQuestions: string[] = [
     /^what are the/i, /^what is/i, /^how do we/i, /^elaborate on/i, /^can you share/i
   ];
 
-  const matchIndicator = questionIndicators.some(pattern => pattern.test(cleaned));
+  const contextualQuestionIndicator =
+    /\b(?:walk me through|tell me about|explain|describe|how would you|what would you|when would you|when should you|how do you)\b/i.test(cleaned);
+  const matchIndicator = questionIndicators.some(pattern => pattern.test(cleaned)) || contextualQuestionIndicator;
   
   // Calculate question probability
   let questionScore = 0;
