@@ -968,19 +968,15 @@ export default function App() {
                   <Volume2 size={16} className="text-violet-400" />
                   Speech Stream Panel
                 </h2>
-                {isReadingAnswer ? (
-                  <button
-                    onClick={() => setIsReadingAnswer(false)}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider bg-violet-500/20 border border-violet-500/40 text-violet-300 animate-pulse hover:bg-violet-500/30 transition cursor-pointer"
-                    title="Reading block is active to prevent self-transcription. Click to resume listening."
-                  >
-                    <span>Reading Blocked (Resume)</span>
-                  </button>
-                ) : isListeningState && (
+                {isListeningState ? (
                   <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-rose-500/10 border border-rose-500/20 text-rose-400 animate-pulse">
-                    Listening
+                    {isReadingAnswer ? 'Answer ready · Listening' : 'Listening'}
                   </span>
-                )}
+                ) : isReadingAnswer ? (
+                  <span className="flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-violet-500/10 border border-violet-500/20 text-violet-300">
+                    Answer ready
+                  </span>
+                ) : null}
               </div>
 
               {/* Embedded Reusable TranscriptStream */}

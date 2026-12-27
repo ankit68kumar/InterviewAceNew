@@ -229,8 +229,7 @@ export function useInterviewCopilot() {
   }, []);
 
   /**
-   * Continuously updates, classifies, and evaluates semantic matching or AI synthesis
-   * in the background while the interviewer is still speaking to ensure ultra-low latency.
+   * Classifies and evaluates a finalized utterance before generating an answer.
    */
   const updateStreamingTranscript = useCallback(async (
     text: string,
@@ -248,15 +247,10 @@ export function useInterviewCopilot() {
   ) => {
     if (!managerRef.current) return;
     if (!text || !text.trim()) return;
+    if (!isFinal) return;
 
-    // Ignore reading our own generated answers (BUG 1)
+    // Ignore answer audio picked up by the microphone while keeping question detection active.
     if (isReadingOwnAnswer(text, managerRef.current.getActivePanels())) {
-      return;
-    }
-
-    // Pause question detection while an answer is being read (BUG 1 - using ref to avoid stale closure)
-    if (isReadingAnswerRef.current) {
-      console.log('[SPEECH BLOCKED] Pause question detection: Reading mode is active.');
       return;
     }
 
@@ -271,13 +265,6 @@ export function useInterviewCopilot() {
 
     const threshold = settings.similarityThreshold !== undefined ? settings.similarityThreshold : 0.92;
     const cleanText = text.trim();
-    const words = cleanText.split(/\s+/).filter(w => w.length > 0);
-
-    // 1. Do NOT wait for the final transcript.
-    // 2. As soon as the transcript contains 5-7 meaningful words, start processing in the background.
-    if (!isFinal && words.length < 5) {
-      return;
-    }
 
     let session = activeSessionRef.current;
 
@@ -665,12 +652,6 @@ CRITICAL DIRECTIVES:
     // Ignore reading our own generated answers (BUG 1)
     if (isReadingOwnAnswer(questionText, managerRef.current.getActivePanels())) {
       console.log('[SPEECH IGNORED] Ignored final transcript matching own generated answer:', questionText);
-      return { panelId: null, success: false };
-    }
-
-    // Pause question detection while an answer is being read (BUG 1 - using ref to avoid stale closure)
-    if (isReadingAnswerRef.current && !isManual) {
-      console.log('[SPEECH BLOCKED] Pause question detection: Reading mode is active.');
       return { panelId: null, success: false };
     }
 

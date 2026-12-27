@@ -16,6 +16,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { TranscriptItem } from '../types';
 import { InterviewSpeechRecognizer } from '../lib/recognition';
 import { OpenAIRealtimeTranscriber } from '../lib/openAIRealtimeTranscriber';
+import { appendTranscriptSegment } from '../lib/transcriptUtterance';
 
 interface TranscriptStreamProps {
   /**
@@ -76,6 +77,30 @@ const TranscriptStream = React.forwardRef(function TranscriptStream(
   const streamEndRef = useRef<HTMLDivElement>(null);
   const isStartingRef = useRef(false);
   const fallbackAttemptedRef = useRef(false);
+  const pendingFinalTranscriptRef = useRef<TranscriptItem | null>(null);
+  const utteranceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const flushPendingTranscript = () => {
+    if (utteranceTimeoutRef.current) {
+      clearTimeout(utteranceTimeoutRef.current);
+      utteranceTimeoutRef.current = null;
+    }
+
+    const item = pendingFinalTranscriptRef.current;
+    pendingFinalTranscriptRef.current = null;
+    if (!item?.text.trim()) return;
+
+    setInterimItem(null);
+    onTranscriptStreaming?.(item.text, true);
+    onTranscriptAdded?.(item);
+  };
+
+  const scheduleTranscriptFlush = () => {
+    if (utteranceTimeoutRef.current) {
+      clearTimeout(utteranceTimeoutRef.current);
+    }
+    utteranceTimeoutRef.current = setTimeout(flushPendingTranscript, 1800);
+  };
 
   // Check browser support on mount
   useEffect(() => {
@@ -98,6 +123,9 @@ const TranscriptStream = React.forwardRef(function TranscriptStream(
     }
 
     return () => {
+      if (utteranceTimeoutRef.current) {
+        clearTimeout(utteranceTimeoutRef.current);
+      }
       // Cleanup both engines on unmount
       if (openAITranscriberRef.current) {
         openAITranscriberRef.current.abort();
@@ -159,16 +187,23 @@ const TranscriptStream = React.forwardRef(function TranscriptStream(
         if (item.isFinal) {
           setInterimItem(null);
           setHistory((prev) => [...prev, item]);
-          if (onTranscriptAdded) {
-            onTranscriptAdded(item);
-          }
-          if (onTranscriptStreaming) {
-            onTranscriptStreaming(item.text, true);
-          }
+          const pending = pendingFinalTranscriptRef.current;
+          pendingFinalTranscriptRef.current = {
+            ...item,
+            text: appendTranscriptSegment(pending?.text || '', item.text),
+            rawText: appendTranscriptSegment(
+              pending?.rawText || pending?.text || '',
+              item.rawText || item.text
+            )
+          };
+          scheduleTranscriptFlush();
         } else {
           setInterimItem(item);
           if (onTranscriptStreaming) {
             onTranscriptStreaming(item.text, false);
+          }
+          if (pendingFinalTranscriptRef.current) {
+            scheduleTranscriptFlush();
           }
         }
       };
@@ -226,6 +261,8 @@ const TranscriptStream = React.forwardRef(function TranscriptStream(
   };
 
   const stopListening = () => {
+    flushPendingTranscript();
+
     // Stop whichever engine is active
     if (activeEngineRef.current === 'openai-realtime' && openAITranscriberRef.current) {
       openAITranscriberRef.current.stop();
@@ -243,6 +280,11 @@ const TranscriptStream = React.forwardRef(function TranscriptStream(
     stopListening,
     isListening: () => status === 'listening' || status === 'reconnecting',
     clearHistory: () => {
+      if (utteranceTimeoutRef.current) {
+        clearTimeout(utteranceTimeoutRef.current);
+        utteranceTimeoutRef.current = null;
+      }
+      pendingFinalTranscriptRef.current = null;
       setHistory([]);
       setInterimItem(null);
     }
